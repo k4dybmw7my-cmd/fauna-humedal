@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Simulador Chirihue Dinámico</title>
+<style>
+  body {
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: black;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+  }
+  canvas {
+    width: 100vw;
+    height: 100vh;
+    display: block;
+  }
+  #startBtn {
+    position: absolute;
+    top: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    padding: 10px 20px;
+    font-size: 16px;
+    cursor: pointer;
+    background-color: rgba(255,255,255,0.8);
+    border: none;
+    border-radius: 5px;
+  }
+</style>
+</head>
+<body>
+
+<video id="video" autoplay playsinline style="display:none"></video>
+<canvas id="canvas"></canvas>
+<button id="startBtn">Iniciar Cámara</button>
+
+<script>
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const startBtn = document.getElementById('startBtn');
+
+function resizeCanvas() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+async function startCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" } },
+      audio: false
+    });
+    video.srcObject = stream;
+    video.addEventListener('loadedmetadata', () => {
+      draw();
+    });
+  } catch (err) {
+    console.error("Error al acceder a la cámara:", err);
+    alert("No se pudo acceder a la cámara. Verifica los permisos.");
+  }
+}
+
+// --- Oscilador para enfoque dinámico ---
+let focusOscillator = 0;
+
+function draw() {
+  const videoAspect = video.videoWidth / video.videoHeight;
+  const canvasAspect = canvas.width / canvas.height;
+  let drawWidth, drawHeight, offsetX, offsetY;
+
+  if (canvasAspect > videoAspect) {
+    drawHeight = canvas.height;
+    drawWidth = videoAspect * drawHeight;
+    offsetX = (canvas.width - drawWidth) / 2;
+    offsetY = 0;
+  } else {
+    drawWidth = canvas.width;
+    drawHeight = drawWidth / videoAspect;
+    offsetX = 0;
+    offsetY = (canvas.height - drawHeight) / 2;
+  }
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // --- Canvas temporal para blur ---
+  const tempCanvas = document.createElement('canvas');
+  tempCanvas.width = canvas.width;
+  tempCanvas.height = canvas.height;
+  const tempCtx = tempCanvas.getContext('2d');
+
+  tempCtx.filter = 'blur(35px)'; // desenfoque fuerte
+  tempCtx.drawImage(video, offsetX, offsetY, drawWidth, drawHeight);
+
+  // --- Fondo borroso ---
+  ctx.drawImage(tempCanvas, 0, 0);
+
+  // --- Oscilador para enfoque dinámico ---
+  focusOscillator += 0.05;
+  const focusScale = 1 + 0.02 * Math.sin(focusOscillator); // varía entre 0.98 y 1.02
+
+  // --- Círculo nítido dinámico ---
+  const centerX = canvas.width / 2;
+  const centerY = canvas.height / 2;
+  const radius = Math.min(canvas.width, canvas.height) / 3; // tamaño razonable
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+  ctx.clip();
+
+  // Aplicar zoom dinámico ligero dentro del círculo
+  const zoomWidth = drawWidth * focusScale;
+  const zoomHeight = drawHeight * focusScale;
+  const zoomOffsetX = offsetX - (zoomWidth - drawWidth)/2;
+  const zoomOffsetY = offsetY - (zoomHeight - drawHeight)/2;
+
+  ctx.drawImage(video, zoomOffsetX, zoomOffsetY, zoomWidth, zoomHeight);
+  ctx.restore();
+
+  // --- Filtro lila/morado ---
+  let frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  let data = frame.data;
+  for(let i = 0; i < data.length; i += 4){
+    data[i]   = data[i] * 0.75 + data[i+2]*0.6; // rojo + azul
+    data[i+1] = data[i+1] * 0.65;               // verde reducido
+    data[i+2] = data[i+2] * 1.25;              // azul más fuerte
+  }
+  ctx.putImageData(frame, 0, 0);
+
+  requestAnimationFrame(draw);
+}
+
+startBtn.addEventListener('click', () => {
+  startBtn.style.display = 'none';
+  startCamera();
+});
+</script>
+
+</body>
+</html>
